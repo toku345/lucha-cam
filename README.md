@@ -13,23 +13,32 @@ Swift / SwiftUI / AVFoundation / Vision / Core Animationを使用する。
 
 ## 生成・ビルド・起動
 
-リポジトリルートで実行する。
+実機用ビルドには、キーチェーン内のApple Development証明書と秘密鍵を使用する。
+XcodeのSettings → AccountsからApple Accountを追加し、Manage Certificatesで開発用証明書を用意する。
+リポジトリルートで証明書を確認し、使用する証明書の40桁のSHA-1をローカルファイルへ保存する。
 
 ```sh
-xcodegen generate
-xcodebuild \
-  -project LuchadorCam.xcodeproj \
-  -scheme LuchadorCam \
-  -configuration Debug \
-  -destination 'platform=macOS' \
-  -derivedDataPath .build \
-  build
-open .build/Build/Products/Debug/LuchadorCam.app
+security find-identity -v -p codesigning
+printf '%s\n' 'ここをApple Development証明書の40桁のSHA-1に置換' > .local-signing-identity
 ```
 
-Xcodeで実行する場合は生成されたプロジェクトを開き、LuchadorCam scheme / My MacでRunする。
-設定変更は`project.yml`へ記述して再生成する。生成プロジェクトと`.build`はGit管理しない。
-署名はローカル実行用のad-hoc署名。再ビルド後にカメラ権限を再要求されることがある。
+`.local-signing-identity`はGit管理しない。秘密鍵や証明書を書き出す必要はない。
+アプリを終了してから、次のコマンドでビルド・起動する。
+
+```sh
+./scripts/build-device.sh
+open .build-device/Build/Products/Debug/LuchadorCam.app
+```
+
+スクリプトはプロジェクトを生成し、指定した証明書で署名する。証明書が使えない場合は停止する。
+実機用の`.build-device`と、テスト・CI用の`.build`を分け、テストビルドによる署名の上書きを避ける。
+実機確認では常に`.build-device`のアプリを起動し、ビルド中には起動しない。
+設定変更は`project.yml`へ記述して再生成する。生成プロジェクトとビルド出力はGit管理しない。
+Xcodeの既定Runとテスト・CIは引き続きad-hoc署名のため、カメラの実機確認には上記の手順を使う。
+
+ad-hoc署名はビルドごとにアプリの識別条件が変わり得るため、カメラ許可との不一致が起こる。
+開発用証明書で署名を安定させるが、macOS側の権限処理の停止まで防げるわけではない。
+署名方式の移行時は再許可が必要になることがある。証明書更新時はローカルファイルも更新する。
 
 初回のカメラ要求を許可するとシステム既定のカメラを開始する。
 拒否時は説明を表示する。システム設定 → プライバシーとセキュリティ → カメラで
@@ -56,7 +65,7 @@ LuchadorCamを許可し、アプリを起動し直す。
 Xcodeコンソール、または終了後に以下で起動してログを確認できる。
 
 ```sh
-.build/Build/Products/Debug/LuchadorCam.app/Contents/MacOS/LuchadorCam
+.build-device/Build/Products/Debug/LuchadorCam.app/Contents/MacOS/LuchadorCam
 ```
 
 ## マスク画像と調整
