@@ -14,6 +14,23 @@ struct ContentView: View {
                     .padding()
             }
             VStack {
+                HStack {
+                    Picker("カメラ", selection: Binding(
+                        get: { cameraController.selectedCameraID },
+                        set: { cameraController.selectCamera($0) }
+                    )) {
+                        if cameraController.cameras.isEmpty {
+                            Text("カメラなし").tag("")
+                        }
+                        ForEach(cameraController.cameras) { camera in
+                            Text(camera.name).tag(camera.id)
+                        }
+                    }
+                    .frame(maxWidth: 360)
+                    Button("一覧を更新") { cameraController.refreshCameras() }
+                }
+                .padding(6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
                 Text("顔: 緑枠 / Vision leftEye: 水色 / rightEye: オレンジ")
                     .font(.caption)
                     .padding(6)
@@ -26,7 +43,6 @@ struct ContentView: View {
                 Spacer()
             }
             .padding(8)
-            .allowsHitTesting(false)
         }
         .frame(minWidth: 640, minHeight: 480)
     }

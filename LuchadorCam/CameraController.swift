@@ -2,12 +2,21 @@ import AVFoundation
 import Combine
 import Dispatch
 
-// Session setup and the two flags are confined to sessionQueue. Published UI
+struct CameraOption: Identifiable, Sendable {
+    let id: String
+    let name: String
+}
+
+// Session configuration and lifecycle state are confined to sessionQueue. Published UI
 // state is MainActor-isolated; frames are handled by the serial detectionQueue.
 final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     @MainActor @Published private(set) var message: String? = "カメラを準備しています…"
     @MainActor @Published private(set) var detection: FaceDetection?
     @MainActor @Published private(set) var detectionError: String?
+
+    @MainActor @Published private(set) var cameras: [CameraOption] = []
+    @MainActor @Published private(set) var selectedCameraID = ""
+    @MainActor private var detectionGeneration = UUID()
 
     let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "local.LuchadorCam.capture")
@@ -15,6 +24,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     private var faceDetector: FaceDetector?
     private var wantsToRun = false
     private var isConfigured = false
+    private var requestedCameraID: String?
 
     override init() {
         super.init()
@@ -36,6 +46,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         sessionQueue.async {
             guard !self.wantsToRun else { return }
             self.wantsToRun = true
+            self.updateCameraList()
 
             switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized:
@@ -62,6 +73,70 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
+    func selectCamera(_ id: String) {
+        sessionQueue.async {
+            guard self.wantsToRun, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+            guard id != self.requestedCameraID || !self.isConfigured else { return }
+            self.requestedCameraID = id
+            self.resetSession()
+            self.updateCameraList()
+            self.startAuthorizedSession()
+        }
+    }
+
+    func refreshCameras() {
+        sessionQueue.async {
+            self.updateCameraList()
+            guard self.wantsToRun, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+            if let id = self.requestedCameraID, !self.availableDevices().contains(where: { $0.uniqueID == id }) {
+                self.resetSession()
+                self.show("選択したカメラが見つかりません。別のカメラを選ぶか、接続後に一覧を更新してください。")
+            } else if !self.isConfigured || !self.session.isRunning {
+                self.resetSession()
+                self.startAuthorizedSession()
+            }
+        }
+    }
+
+    private func availableDevices() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified
+        ).devices
+    }
+
+    private func updateCameraList() {
+        let devices = availableDevices()
+        if requestedCameraID == nil {
+            requestedCameraID = AVCaptureDevice.default(for: .video)?.uniqueID ?? devices.first?.uniqueID
+        }
+        var options = devices.map { CameraOption(id: $0.uniqueID, name: $0.localizedName) }
+        let selectedID = requestedCameraID ?? ""
+        if !selectedID.isEmpty, !options.contains(where: { $0.id == selectedID }) {
+            options.append(CameraOption(id: selectedID, name: "選択したカメラ（未接続）"))
+        }
+        let publishedOptions = options
+        DispatchQueue.main.async {
+            self.cameras = publishedOptions
+            self.selectedCameraID = selectedID
+        }
+    }
+
+    private func resetSession() {
+        show("カメラを切り替えています…")
+        isConfigured = false
+        // Invalidate queued results before accepting frames from the next input.
+        DispatchQueue.main.async { self.detectionGeneration = UUID() }
+        if session.isRunning { session.stopRunning() }
+        session.beginConfiguration()
+        for output in session.outputs {
+            (output as? AVCaptureVideoDataOutput)?.setSampleBufferDelegate(nil, queue: nil)
+            session.removeOutput(output)
+        }
+        for input in session.inputs { session.removeInput(input) }
+        session.commitConfiguration()
+        faceDetector = nil
+    }
+
     func stop() {
         sessionQueue.async {
             self.wantsToRun = false
@@ -74,6 +149,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     private func startAuthorizedSession() {
+        updateCameraList()
         guard isConfigured || configureSession() else { return }
         show("カメラを開始しています…")
         session.startRunning()
@@ -82,8 +158,8 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     private func configureSession() -> Bool {
-        guard let camera = AVCaptureDevice.default(for: .video) else {
-            show("利用可能なカメラがありません。カメラを接続してからウィンドウを開き直してください。")
+        guard let camera = availableDevices().first(where: { $0.uniqueID == requestedCameraID }) else {
+            show("選択したカメラが見つかりません。カメラを接続して一覧を更新するか、別のカメラを選んでください。")
             return false
         }
 
@@ -127,9 +203,11 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                 show("このカメラでは回転0°・非反転の検出入力を設定できませんでした。")
                 return false
             }
+            let generation = UUID()
+            DispatchQueue.main.async { self.detectionGeneration = generation }
             let detector = FaceDetector { [weak self] detection, error in
                 DispatchQueue.main.async {
-                    guard let self, self.message == nil else { return }
+                    guard let self, self.message == nil, self.detectionGeneration == generation else { return }
                     self.detection = detection
                     self.detectionError = error
                 }
@@ -141,6 +219,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                 connection.videoRotationAngle, connection.isVideoMirrored ? "true" : "false",
                 output.alwaysDiscardsLateVideoFrames ? "true" : "false"
             )
+            NSLog("Selected camera: %@", camera.localizedName)
             isConfigured = true
             return true
         } catch {
@@ -174,7 +253,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     @objc private func sessionStopped() {
         sessionQueue.async {
-            guard self.wantsToRun else { return }
+            guard self.wantsToRun, self.isConfigured, !self.session.isRunning else { return }
             self.show("カメラの映像が停止しました。接続を確認し、アプリを起動し直してください。")
         }
     }
