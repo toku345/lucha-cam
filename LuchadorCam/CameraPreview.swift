@@ -5,13 +5,14 @@ import SwiftUI
 struct CameraPreview: NSViewRepresentable {
     let controller: CameraController
     let detection: FaceDetection?
+    let showsHeadPose: Bool
 
     func makeNSView(context: Context) -> CameraPreviewView {
         CameraPreviewView(controller: controller)
     }
 
     func updateNSView(_ nsView: CameraPreviewView, context: Context) {
-        nsView.updateDetection(detection)
+        nsView.updateDetection(detection, showsHeadPose: showsHeadPose)
     }
 
     static func dismantleNSView(_ nsView: CameraPreviewView, coordinator: ()) {
@@ -34,6 +35,8 @@ final class CameraPreviewView: NSView {
     private let rightEyeLayer = CAShapeLayer()
     private var detection: FaceDetection?
     private var loggedPreview = false
+    private var headPoseView: HeadPoseOverlayView?
+    private var showsHeadPose = false
 
     init(controller: CameraController) {
         self.controller = controller
@@ -71,12 +74,22 @@ final class CameraPreviewView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         previewLayer.frame = bounds
+        headPoseView?.frame = bounds
         drawDetection()
         CATransaction.commit()
     }
 
-    func updateDetection(_ detection: FaceDetection?) {
+    func updateDetection(_ detection: FaceDetection?, showsHeadPose: Bool) {
         self.detection = detection
+        self.showsHeadPose = showsHeadPose
+        if showsHeadPose, headPoseView == nil {
+            let overlay = HeadPoseOverlayView(frame: bounds)
+            addSubview(overlay)
+            headPoseView = overlay
+        } else if !showsHeadPose {
+            headPoseView?.removeFromSuperview()
+            headPoseView = nil
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         drawDetection()
@@ -88,6 +101,7 @@ final class CameraPreviewView: NSView {
             debugLayer.frame = previewLayer.bounds
         }
         maskLayer.isHidden = true
+        headPoseView?.updateTransform(nil)
         guard let detection, let connection = previewLayer.connection else {
             faceLayer.path = nil
             leftEyeLayer.path = nil
@@ -117,7 +131,9 @@ final class CameraPreviewView: NSView {
         let rightEye = previewPoint(detection.rightEye)
         leftEyeLayer.path = eyePath(leftEye)
         rightEyeLayer.path = eyePath(rightEye)
-        if let maskImage, let leftEye, let rightEye,
+        if showsHeadPose {
+            drawHeadPose(detection)
+        } else if let maskImage, let leftEye, let rightEye,
             let transform = MaskGeometry.transform(
                 imageSize: CGSize(width: maskImage.width, height: maskImage.height),
                 leftEye: leftEye, rightEye: rightEye
@@ -126,6 +142,20 @@ final class CameraPreviewView: NSView {
             maskLayer.setAffineTransform(transform)
             maskLayer.isHidden = false
         }
+    }
+
+    private func drawHeadPose(_ detection: FaceDetection) {
+        guard let angles = detection.angles, let firstEye = detection.leftEye, let secondEye = detection.rightEye,
+            let imageTransform = HeadPoseGeometry.imageTransform(
+                angles: angles, firstEye: firstEye, secondEye: secondEye, imageSize: detection.imageSize
+            ),
+            let origin = previewPoint(.zero), let unitX = previewPoint(CGPoint(x: 1, y: 0)),
+            let unitY = previewPoint(CGPoint(x: 0, y: 1)),
+            let viewport = HeadPoseGeometry.viewportTransform(
+                imageSize: detection.imageSize, viewSize: bounds.size,
+                origin: origin, unitX: unitX, unitY: unitY
+            ) else { return }
+        headPoseView?.updateTransform(viewport * imageTransform)
     }
 
     private func previewPoint(_ point: CGPoint?) -> CGPoint? {
