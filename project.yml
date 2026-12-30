@@ -34,6 +34,9 @@ targets:
       - path: Tests
       - path: LuchadorCam/FaceGeometry.swift
       - path: LuchadorCam/MaskGeometry.swift
+      - path: LuchadorCam/HeadPoseGeometry.swift
+      - path: LuchadorCam/HeadPoseAssessment.swift
+      - path: LuchadorCam/FaceObservationPipeline.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.LuchadorCam.FaceGeometryTests
