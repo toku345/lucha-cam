@@ -2,6 +2,7 @@
 
 Macのカメラ映像に、顔の両目へ位置・大きさ・回転を合わせた透過PNGを重ねる実験アプリ。
 Swift / SwiftUI / AVFoundation / Vision / Core Animationを使用する。
+実験表示ではRealityKitによる簡易3D頭部の追従を試せる。
 アプリ名・Xcodeプロジェクト名・scheme名は`LuchadorCam`。
 
 ## 必要環境
@@ -53,7 +54,7 @@ LuchadorCamを許可し、アプリを起動し直す。
 
 - Sessionの構成・start・stopは専用serial queue、UIとCALayerはMainActorで扱う。
 - VideoDataOutputは`alwaysDiscardsLateVideoFrames = true`。専用serial delegate queueで
-  Visionの顔ランドマーク検出を同期実行し、開始間隔を100ms以上に制限する。
+  Visionの顔矩形検出→最大の顔のランドマーク検出を同期実行し、開始間隔を100ms以上に制限する。
 - 最大の顔1件を使い、目の輪郭点の平均を代表点とする。顔や片目が取れなければマスクを隠す。
 - 出力接続を回転0°・非反転に設定し、フレームの接続状態とorientation attachmentも確認する。
   この条件でVisionへ`.up`を渡し、異なる入力は説明を表示して検出しない。
@@ -70,6 +71,23 @@ Xcodeコンソール、または終了後に以下で起動してログを確認
 ```sh
 .build-device/Build/Products/Debug/LuchadorCam.app/Contents/MacOS/LuchadorCam
 ```
+
+## 3D追従の実験表示
+
+画面上部の「3D追従の実験表示」をONにすると、PNGの代わりに簡易頭部のワイヤーを表示する。
+OFFで既存のPNG表示に戻る。設定は保存せず、起動時はOFF。
+紫の輪が3Dモデルの目の基準点、黄色が鼻、赤・緑・青がX・Y・Z軸。
+水色・オレンジの実測した目のマーカーと比べて、ずれを確認する。
+
+これは[Issue #4](https://github.com/toku345/lucha-cam/issues/4)の成立性を評価する試作であり、
+本人に合わせたマスクではない。前後移動は見かけの大きさで表す近似で、実距離は測定しない。
+顔・両目・頭の向きが取得できない場合や、横向きに近く倍率が不安定になる場合は3D表示を隠す。
+角度の欠落・不正値・表示対象範囲外は、該当するroll・yaw・pitchを画面に表示する。
+角度を0で補完せず、有効な結果が得られると3D表示へ復帰する。
+検出処理時間には顔矩形・ランドマークの両段階を含む。処理時間と開始間隔は直近の値であり、
+描画FPSや映像全体の遅延ではない。
+
+方式の選定理由、近似の制約、実機評価手順は[3D追従の試作ノート](docs/head-pose-prototype.md)を参照する。
 
 ## マスク画像と調整
 
@@ -108,7 +126,8 @@ xcodebuild \
   test
 ```
 
-純粋な座標・transform計算の6テストで、テストバンドルはアプリを起動しない。
+座標・transform計算、姿勢診断、検出手順の21テストで、テストバンドルはアプリを起動しない。
+検出手順の単体テストはVision呼び出しを差し替えて検証し、実際のVisionの検出精度は実機で確認する。
 GitHub ActionsはPR・mainへのpush・手動実行でEditorConfig検査 → lint → 生成 → build/testを行う。
 macOS 26ランナーの標準Xcodeを使用し、HomebrewでEditorConfig Checker・SwiftLint・XcodeGenを導入する。
 ツールのバージョンはログへ出力するが、厳密な固定はしない。
@@ -209,12 +228,12 @@ OBSの起動・キャプチャ設定が日常利用の負担になり、Meetか�
 
 ## 制限
 
-- 2D追従のみ。横顔の遠近変形や遮蔽物は再現しない。
+- 通常表示は2D追従のみ。3D実験表示も正投影による近似で、横顔の遠近変形や遮蔽物は再現しない。
 - 最大10Hz、smoothingなし。速い動きでは遅延や揺れが出る。
 - 最大の顔1件のみ。人物の継続識別はしない。
 - カメラの接続一覧は手動更新。選択の永続化や切断後の自動復旧はない。
 - 任意のカメラ・姿勢・対応OS全バージョンでの動作は未検証。
-- アプリ自身の仮想カメラ出力・OBS専用連携API、Core Image、Metal、3Dは未実装。
+- アプリ自身の仮想カメラ出力・OBS専用連携API、Core Image・Metalの直接利用は未実装。
   Meetでの利用は上記のOBSウィンドウ取得による暫定構成。
 
 ## ライセンス
