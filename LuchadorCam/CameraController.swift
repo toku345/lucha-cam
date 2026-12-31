@@ -23,15 +23,11 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     private let detectionQueue = DispatchQueue(label: "local.LuchadorCam.face-detection")
     private var faceDetector: FaceDetector?
     private var wantsToRun = false
-    private var isConfigured = false
+    private let sessionState = CameraSessionState()
     private var requestedCameraID: String?
 
     override init() {
         super.init()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(sessionFailed(_:)),
-            name: AVCaptureSession.runtimeErrorNotification, object: session
-        )
         NotificationCenter.default.addObserver(
             self, selector: #selector(sessionStopped),
             name: AVCaptureSession.didStopRunningNotification, object: session
@@ -76,7 +72,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     func selectCamera(_ id: String) {
         sessionQueue.async {
             guard self.wantsToRun, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
-            guard id != self.requestedCameraID || !self.isConfigured else { return }
+            guard id != self.requestedCameraID || !self.sessionState.isConfigured else { return }
             self.requestedCameraID = id
             self.resetSession()
             self.updateCameraList()
@@ -91,7 +87,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
             if let id = self.requestedCameraID, !self.availableDevices().contains(where: { $0.uniqueID == id }) {
                 self.resetSession()
                 self.show("選択したカメラが見つかりません。別のカメラを選ぶか、接続後に一覧を更新してください。")
-            } else if !self.isConfigured || !self.session.isRunning {
+            } else if self.sessionState.needsRebuild(isRunning: self.session.isRunning) {
                 self.resetSession()
                 self.startAuthorizedSession()
             }
@@ -123,7 +119,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     private func resetSession() {
         show("カメラを切り替えています…")
-        isConfigured = false
+        sessionState.invalidate()
         // Invalidate queued results before accepting frames from the next input.
         DispatchQueue.main.async { self.detectionGeneration = UUID() }
         if session.isRunning { session.stopRunning() }
@@ -150,7 +146,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     private func startAuthorizedSession() {
         updateCameraList()
-        guard isConfigured || configureSession() else { return }
+        guard sessionState.isConfigured || configureSession() else { return }
         show("カメラを開始しています…")
         session.startRunning()
         NSLog("Capture session start completed (isRunning=%@)", session.isRunning ? "true" : "false")
@@ -168,14 +164,14 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
             session.beginConfiguration()
             defer { session.commitConfiguration() }
 
-            if session.canSetSessionPreset(.hd1280x720) {
-                session.sessionPreset = .hd1280x720
-            }
-            guard session.canAddInput(input) else {
+            guard session.configureCameraInput(addInput: {
+                guard session.canAddInput(input) else { return false }
+                session.addInput(input)
+                return true
+            }) else {
                 show("カメラ入力を追加できませんでした。")
                 return false
             }
-            session.addInput(input)
             let output = AVCaptureVideoDataOutput()
             output.alwaysDiscardsLateVideoFrames = true
             guard session.canAddOutput(output) else {
@@ -220,7 +216,9 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                 output.alwaysDiscardsLateVideoFrames ? "true" : "false"
             )
             NSLog("Selected camera: %@", camera.localizedName)
-            isConfigured = true
+            sessionState.observeErrors(on: session, generation: generation) { [weak self] generation, detail in
+                self?.sessionFailed(generation: generation, detail: detail)
+            }
             return true
         } catch {
             show("カメラを使用できません: \(error.localizedDescription)")
@@ -242,19 +240,17 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
-    @objc private func sessionFailed(_ notification: Notification) {
-        let detail = (notification.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription
-            ?? "接続や他のアプリでの使用状況を確認してください。"
+    private func sessionFailed(generation: UUID, detail: String) {
         sessionQueue.async {
-            guard self.wantsToRun else { return }
-            self.show("カメラでエラーが発生しました: \(detail)")
+            guard self.wantsToRun, self.sessionState.recordRuntimeError(for: generation) else { return }
+            self.show("カメラでエラーが発生しました: \(detail)\n「一覧を更新」を押して再試行してください。")
         }
     }
 
     @objc private func sessionStopped() {
         sessionQueue.async {
-            guard self.wantsToRun, self.isConfigured, !self.session.isRunning else { return }
-            self.show("カメラの映像が停止しました。接続を確認し、アプリを起動し直してください。")
+            guard self.wantsToRun, self.sessionState.isConfigured, !self.session.isRunning else { return }
+            self.show("カメラの映像が停止しました。接続を確認し、「一覧を更新」を押してください。")
         }
     }
 }
