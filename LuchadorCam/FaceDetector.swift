@@ -7,11 +7,16 @@ struct FaceDetection: Sendable {
     let boundingBox: CGRect
     let leftEye: CGPoint?
     let rightEye: CGPoint?
+    let pose: HeadPoseAssessment
+    var angles: HeadPoseAngles? { pose.angles }
+    let imageSize: CGSize
+    let processingMilliseconds: Double
+    let intervalMilliseconds: Double?
 }
 
 // The request and mutable fields are used only by the serial delegate queue.
 final class FaceDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
-    private let request = VNDetectFaceLandmarksRequest()
+    private let pipeline = FaceObservationPipeline()
     private let onResult: @Sendable (FaceDetection?, String?) -> Void
     private var lastStarted: TimeInterval = -.infinity
     private var loggedFrame = false
@@ -29,6 +34,7 @@ final class FaceDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     ) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastStarted >= 0.1 else { return }
+        let interval = lastStarted.isFinite ? (now - lastStarted) * 1000 : nil
         lastStarted = now
 
         autoreleasepool {
@@ -58,15 +64,13 @@ final class FaceDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 // The connection is explicitly normalized and checked above;
                 // .up is not a general assumption about arbitrary cameras.
                 let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
-                try handler.perform([request])
+                let observation = try pipeline.detect(in: handler)
                 lastError = nil
-                guard let face = request.results?.max(by: {
-                    $0.boundingBox.width * $0.boundingBox.height
-                        < $1.boundingBox.width * $1.boundingBox.height
-                }) else {
+                guard let observation else {
                     onResult(nil, nil)
                     return
                 }
+                let face = observation.face
                 let result = FaceDetection(
                     boundingBox: face.boundingBox,
                     leftEye: FaceGeometry.eyeCenter(
@@ -74,7 +78,11 @@ final class FaceDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                     ),
                     rightEye: FaceGeometry.eyeCenter(
                         face.landmarks?.rightEye?.normalizedPoints ?? [], in: face.boundingBox
-                    )
+                    ),
+                    pose: observation.pose,
+                    imageSize: CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)),
+                    processingMilliseconds: (ProcessInfo.processInfo.systemUptime - now) * 1000,
+                    intervalMilliseconds: interval
                 )
                 if !loggedFace {
                     NSLog(

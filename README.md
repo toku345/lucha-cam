@@ -2,6 +2,7 @@
 
 Macのカメラ映像に、顔の両目へ位置・大きさ・回転を合わせた透過PNGを重ねる実験アプリ。
 Swift / SwiftUI / AVFoundation / Vision / Core Animationを使用する。
+実験表示ではRealityKitによる簡易3D頭部の追従を試せる。
 アプリ名・Xcodeプロジェクト名・scheme名は`LuchadorCam`。
 
 ## 必要環境
@@ -13,25 +14,43 @@ Swift / SwiftUI / AVFoundation / Vision / Core Animationを使用する。
 
 ## 生成・ビルド・起動
 
-リポジトリルートで実行する。
+実機用ビルドには、キーチェーン内のApple Development証明書と秘密鍵を使用する。
+XcodeのSettings → AccountsからApple Accountを追加し、Manage Certificatesで開発用証明書を用意する。
+リポジトリルートで証明書を確認し、使用する証明書の40桁のSHA-1をローカルファイルへ保存する。
 
 ```sh
-xcodegen generate
-xcodebuild \
-  -project LuchadorCam.xcodeproj \
-  -scheme LuchadorCam \
-  -configuration Debug \
-  -destination 'platform=macOS' \
-  -derivedDataPath .build \
-  build
-open .build/Build/Products/Debug/LuchadorCam.app
+security find-identity -v -p codesigning
+printf '%s\n' 'ここをApple Development証明書の40桁のSHA-1に置換' > .local-signing-identity
 ```
 
-Xcodeで実行する場合は生成されたプロジェクトを開き、LuchadorCam scheme / My MacでRunする。
-設定変更は`project.yml`へ記述して再生成する。生成プロジェクトと`.build`はGit管理しない。
-署名はローカル実行用のad-hoc署名。再ビルド後にカメラ権限を再要求されることがある。
+`.local-signing-identity`はGit管理しない。秘密鍵や証明書を書き出す必要はない。
+アプリを終了してから、次のコマンドでビルド・起動する。
 
-初回のカメラ要求を許可するとシステム既定のカメラを開始する。
+```sh
+./scripts/build-device.sh
+open .build-device/Build/Products/Debug/LuchadorCam.app
+```
+
+スクリプトはプロジェクトを生成し、指定した証明書で署名する。証明書が使えない場合は停止する。
+実機用の`.build-device`と、テスト・CI用の`.build`を分け、テストビルドによる署名の上書きを避ける。
+実機確認では常に`.build-device`のアプリを起動し、ビルド中には起動しない。
+設定変更は`project.yml`へ記述して再生成する。生成プロジェクトとビルド出力はGit管理しない。
+Xcodeの既定Runとテスト・CIは引き続きad-hoc署名のため、カメラの実機確認には上記の手順を使う。
+
+ad-hoc署名はビルドごとにアプリの識別条件が変わり得るため、カメラ許可との不一致が起こる。
+開発用証明書で署名を安定させるが、macOS側の権限処理の停止まで防げるわけではない。
+署名方式の移行時は再許可が必要になることがある。証明書更新時はローカルファイルも更新する。
+
+カメラの使用許可を得た後、一覧にあるシステム既定のカメラを優先する。
+既定が一覧にない場合やDesk Viewの場合は、Desk Viewを除いた一覧の先頭を選ぶ。
+連係カメラのiPhoneやOBS Virtual Cameraが自動で選ばれる場合もある。
+机上を映すDesk Viewは画面上部の「カメラ」から手動で選ぶ場合だけ使用する。
+Desk Viewしかない場合は選択を待つ。カメラがない場合は接続後に「一覧を更新」を押す。
+
+別のカメラを選ぶかアプリを終了するまで、最初に選んだカメラを保持する。
+起動失敗や切断時には別のカメラへ自動で切り替えない。接続を確認し「一覧を更新」を押すと同じカメラで再試行する。
+「一覧を更新」は正常動作中の映像を維持し、実行時エラーが発生した場合は入力を再構成する。
+入力追加後に720pを選択できる場合は720pを使い、それ以外は高品質プリセットを使う。
 拒否時は説明を表示する。システム設定 → プライバシーとセキュリティ → カメラで
 LuchadorCamを許可し、アプリを起動し直す。
 赤いボタンでウィンドウを閉じるとcapture sessionが停止し、アプリも終了する。
@@ -41,7 +60,7 @@ LuchadorCamを許可し、アプリを起動し直す。
 
 - Sessionの構成・start・stopは専用serial queue、UIとCALayerはMainActorで扱う。
 - VideoDataOutputは`alwaysDiscardsLateVideoFrames = true`。専用serial delegate queueで
-  Visionの顔ランドマーク検出を同期実行し、開始間隔を100ms以上に制限する。
+  Visionの顔矩形検出→最大の顔のランドマーク検出を同期実行し、開始間隔を100ms以上に制限する。
 - 最大の顔1件を使い、目の輪郭点の平均を代表点とする。顔や片目が取れなければマスクを隠す。
 - 出力接続を回転0°・非反転に設定し、フレームの接続状態とorientation attachmentも確認する。
   この条件でVisionへ`.up`を渡し、異なる入力は説明を表示して検出しない。
@@ -56,8 +75,25 @@ LuchadorCamを許可し、アプリを起動し直す。
 Xcodeコンソール、または終了後に以下で起動してログを確認できる。
 
 ```sh
-.build/Build/Products/Debug/LuchadorCam.app/Contents/MacOS/LuchadorCam
+.build-device/Build/Products/Debug/LuchadorCam.app/Contents/MacOS/LuchadorCam
 ```
+
+## 3D追従の実験表示
+
+画面上部の「3D追従の実験表示」をONにすると、PNGの代わりに簡易頭部のワイヤーを表示する。
+OFFで既存のPNG表示に戻る。設定は保存せず、起動時はOFF。
+紫の輪が3Dモデルの目の基準点、黄色が鼻、赤・緑・青がX・Y・Z軸。
+水色・オレンジの実測した目のマーカーと比べて、ずれを確認する。
+
+これは[Issue #4](https://github.com/toku345/lucha-cam/issues/4)の成立性を評価する試作であり、
+本人に合わせたマスクではない。前後移動は見かけの大きさで表す近似で、実距離は測定しない。
+顔・両目・頭の向きが取得できない場合や、横向きに近く倍率が不安定になる場合は3D表示を隠す。
+角度の欠落・不正値・表示対象範囲外は、該当するroll・yaw・pitchを画面に表示する。
+角度を0で補完せず、有効な結果が得られると3D表示へ復帰する。
+検出処理時間には顔矩形・ランドマークの両段階を含む。処理時間と開始間隔は直近の値であり、
+描画FPSや映像全体の遅延ではない。
+
+方式の選定理由、近似の制約、実機評価手順は[3D追従の試作ノート](docs/head-pose-prototype.md)を参照する。
 
 ## マスク画像と調整
 
@@ -96,7 +132,10 @@ xcodebuild \
   test
 ```
 
-純粋な座標・transform計算の6テストで、テストバンドルはアプリを起動しない。
+座標・transform計算、姿勢診断、検出手順、カメラ選択・切り替えの33テストで、テストバンドルはアプリを起動しない。
+初期選択、Desk Viewの手動選択、切断時の選択保持はテスト用のカメラ一覧で確認する。
+カメラ切り替えは模擬通知とプリセット設定のテスト用実装で検証する。実際の抜き差しや解像度は実機で確認する。
+検出手順の単体テストはVision呼び出しを差し替えて検証し、実際のVisionの検出精度は実機で確認する。
 GitHub ActionsはPR・mainへのpush・手動実行でEditorConfig検査 → lint → 生成 → build/testを行う。
 macOS 26ランナーの標準Xcodeを使用し、HomebrewでEditorConfig Checker・SwiftLint・XcodeGenを導入する。
 ツールのバージョンはログへ出力するが、厳密な固定はしない。
@@ -118,7 +157,11 @@ CIはカメラやVisionの実機検証を代替しない。以下を使用する
 2. 顔を左右・前後へ動かし、首を傾け、ウィンドウを縦長・横長にする。
 3. 顔をカメラの画角外へ出すと消え、戻すとマスクが復帰することを確認する。
 4. ウィンドウを閉じるとカメラが停止し、再起動して使えることを確認する。
-5. 可能な範囲で権限拒否・未接続・片目欠落を試す。
+5. 実カメラとOBS Virtual Cameraを切り替え、映像と顔追従が切り替わることを確認する。
+   選択中のカメラを取り外して一覧を更新し、未接続と表示され別の映像に切り替わらないことを確認する。
+   再接続後に一覧を更新し、元のカメラで復帰することを確認する。
+   Desk Viewがある環境では、手動で選択した場合だけ机上の映像に切り替わることを確認する。
+6. 可能な範囲で権限拒否・未接続・片目欠落を試す。
    目を覆ってもVisionが位置を推定する場合がある。
 
 ## OBS経由でGoogle Meetに映す（暫定的な検証方法）
@@ -195,12 +238,12 @@ OBSの起動・キャプチャ設定が日常利用の負担になり、Meetか�
 
 ## 制限
 
-- 2D追従のみ。横顔の遠近変形や遮蔽物は再現しない。
+- 通常表示は2D追従のみ。3D実験表示も正投影による近似で、横顔の遠近変形や遮蔽物は再現しない。
 - 最大10Hz、smoothingなし。速い動きでは遅延や揺れが出る。
 - 最大の顔1件のみ。人物の継続識別はしない。
-- システム既定カメラのみ。選択UIや切断後の自動復旧はない。
+- カメラの接続一覧は手動更新。選択の永続化や切断後の自動復旧はない。
 - 任意のカメラ・姿勢・対応OS全バージョンでの動作は未検証。
-- アプリ自身の仮想カメラ出力・OBS専用連携API、Core Image、Metal、3Dは未実装。
+- アプリ自身の仮想カメラ出力・OBS専用連携API、Core Image・Metalの直接利用は未実装。
   Meetでの利用は上記のOBSウィンドウ取得による暫定構成。
 
 ## ライセンス

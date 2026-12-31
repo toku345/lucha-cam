@@ -16,7 +16,8 @@ swiftlint lint --strict --no-cache
 xcodebuild -project LuchadorCam.xcodeproj -scheme LuchadorCam \
   -configuration Debug -destination 'platform=macOS' \
   -derivedDataPath .build test
-open .build/Build/Products/Debug/LuchadorCam.app
+./scripts/build-device.sh # 事前にREADMEのローカル署名設定が必要
+open .build-device/Build/Products/Debug/LuchadorCam.app
 ```
 
 `xcodegen generate` はプロジェクト生成、`swiftlint` は静的検査、`xcodebuild ... test` はビルドと全ユニットテストを行います。ビルドのみの場合は末尾の `test` を `build` に変更します。アプリ起動時はカメラへのアクセスを許可してください。
