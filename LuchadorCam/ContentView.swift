@@ -19,13 +19,14 @@ struct ContentView: View {
             VStack {
                 HStack {
                     Picker("カメラ", selection: Binding(
-                        get: { cameraController.selectedCameraID },
+                        get: { cameraController.cameraSelection.selectedID ?? "" },
                         set: { cameraController.selectCamera($0) }
                     )) {
-                        if cameraController.cameras.isEmpty {
-                            Text("カメラなし").tag("")
+                        if cameraController.cameraSelection.selectedID == nil {
+                            Text(cameraController.cameraSelection.options.isEmpty
+                                ? "カメラなし" : "カメラを選んでください").tag("")
                         }
-                        ForEach(cameraController.cameras) { camera in
+                        ForEach(cameraController.cameraSelection.options) { camera in
                             Text(camera.name).tag(camera.id)
                         }
                     }

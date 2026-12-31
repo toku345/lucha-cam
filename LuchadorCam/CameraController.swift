@@ -2,11 +2,6 @@ import AVFoundation
 import Combine
 import Dispatch
 
-struct CameraOption: Identifiable, Sendable {
-    let id: String
-    let name: String
-}
-
 // Session configuration and lifecycle state are confined to sessionQueue. Published UI
 // state is MainActor-isolated; frames are handled by the serial detectionQueue.
 final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
@@ -14,8 +9,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     @MainActor @Published private(set) var detection: FaceDetection?
     @MainActor @Published private(set) var detectionError: String?
 
-    @MainActor @Published private(set) var cameras: [CameraOption] = []
-    @MainActor @Published private(set) var selectedCameraID = ""
+    @MainActor @Published private(set) var cameraSelection = CameraSelection()
     @MainActor private var detectionGeneration = UUID()
 
     let session = AVCaptureSession()
@@ -24,7 +18,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     private var faceDetector: FaceDetector?
     private var wantsToRun = false
     private let sessionState = CameraSessionState()
-    private var requestedCameraID: String?
+    private var selection = CameraSelection()
 
     override init() {
         super.init()
@@ -42,18 +36,17 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         sessionQueue.async {
             guard !self.wantsToRun else { return }
             self.wantsToRun = true
-            self.updateCameraList()
 
             switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized:
-                self.startAuthorizedSession()
+                self.updateCamera()
             case .notDetermined:
                 self.show("カメラの使用を許可してください。")
                 AVCaptureDevice.requestAccess(for: .video) { granted in
                     self.sessionQueue.async {
                         guard self.wantsToRun else { return }
                         if granted {
-                            self.startAuthorizedSession()
+                            self.updateCamera()
                         } else {
                             self.showPermissionDenied()
                         }
@@ -70,51 +63,48 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     func selectCamera(_ id: String) {
-        sessionQueue.async {
-            guard self.wantsToRun, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
-            guard id != self.requestedCameraID || !self.sessionState.isConfigured else { return }
-            self.requestedCameraID = id
-            self.resetSession()
-            self.updateCameraList()
-            self.startAuthorizedSession()
-        }
+        guard !id.isEmpty else { return }
+        sessionQueue.async { self.updateCamera(manualID: id) }
     }
 
     func refreshCameras() {
-        sessionQueue.async {
-            self.updateCameraList()
-            guard self.wantsToRun, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
-            if let id = self.requestedCameraID, !self.availableDevices().contains(where: { $0.uniqueID == id }) {
-                self.resetSession()
-                self.show("選択したカメラが見つかりません。別のカメラを選ぶか、接続後に一覧を更新してください。")
-            } else if self.sessionState.needsRebuild(isRunning: self.session.isRunning) {
-                self.resetSession()
-                self.startAuthorizedSession()
+        sessionQueue.async { self.updateCamera() }
+    }
+
+    private func updateCamera(manualID: String? = nil) {
+        guard wantsToRun else { return }
+        var devices: [AVCaptureDevice] = []
+        let authorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        guard selection.updateIfAuthorized(authorized, manualID: manualID, inventory: {
+            devices = AVCaptureDevice.DiscoverySession(
+                deviceTypes: [.builtInWideAngleCamera, .external, .deskViewCamera],
+                mediaType: .video, position: .unspecified
+            ).devices.filter { $0.isConnected }
+            let options = devices.map {
+                CameraOption(id: $0.uniqueID, name: $0.localizedName, isDeskView: $0.deviceType == .deskViewCamera)
             }
-        }
-    }
+            return (options, AVCaptureDevice.default(for: .video)?.uniqueID)
+        }) else { return }
+        DispatchQueue.main.async { [selection] in self.cameraSelection = selection }
 
-    private func availableDevices() -> [AVCaptureDevice] {
-        AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified
-        ).devices
-    }
+        guard let id = selection.selectedID else {
+            show(devices.isEmpty ? "カメラを接続して「一覧を更新」を押してください。" : "カメラを選んでください。")
+            return
+        }
+        guard let camera = devices.first(where: { $0.uniqueID == id }) else {
+            if sessionState.isConfigured { resetSession() }
+            show("選択したカメラが見つかりません。別のカメラを選ぶか、接続後に一覧を更新してください。")
+            return
+        }
 
-    private func updateCameraList() {
-        let devices = availableDevices()
-        if requestedCameraID == nil {
-            requestedCameraID = AVCaptureDevice.default(for: .video)?.uniqueID ?? devices.first?.uniqueID
+        let input = (session.inputs.first as? AVCaptureDeviceInput)?.device
+        if selection.matchesInput(id: input?.uniqueID, isConnected: input?.isConnected == true),
+            !sessionState.needsRebuild(isRunning: session.isRunning) {
+            return
         }
-        var options = devices.map { CameraOption(id: $0.uniqueID, name: $0.localizedName) }
-        let selectedID = requestedCameraID ?? ""
-        if !selectedID.isEmpty, !options.contains(where: { $0.id == selectedID }) {
-            options.append(CameraOption(id: selectedID, name: "選択したカメラ（未接続）"))
-        }
-        let publishedOptions = options
-        DispatchQueue.main.async {
-            self.cameras = publishedOptions
-            self.selectedCameraID = selectedID
-        }
+        if sessionState.isConfigured { resetSession() }
+        guard configureSession(camera: camera) else { return }
+        startConfiguredSession()
     }
 
     private func resetSession() {
@@ -144,21 +134,14 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func startAuthorizedSession() {
-        updateCameraList()
-        guard sessionState.isConfigured || configureSession() else { return }
+    private func startConfiguredSession() {
         show("カメラを開始しています…")
         session.startRunning()
         NSLog("Capture session start completed (isRunning=%@)", session.isRunning ? "true" : "false")
         show(session.isRunning ? nil : "カメラを開始できませんでした。接続や他のアプリでの使用状況を確認してください。")
     }
 
-    private func configureSession() -> Bool {
-        guard let camera = availableDevices().first(where: { $0.uniqueID == requestedCameraID }) else {
-            show("選択したカメラが見つかりません。カメラを接続して一覧を更新するか、別のカメラを選んでください。")
-            return false
-        }
-
+    private func configureSession(camera: AVCaptureDevice) -> Bool {
         do {
             let input = try AVCaptureDeviceInput(device: camera)
             session.beginConfiguration()

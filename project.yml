@@ -32,6 +32,7 @@ targets:
     platform: macOS
     sources:
       - path: Tests
+      - path: LuchadorCam/CameraSelection.swift
       - path: LuchadorCam/CameraSessionState.swift
       - path: LuchadorCam/FaceGeometry.swift
       - path: LuchadorCam/MaskGeometry.swift
