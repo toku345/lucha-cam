@@ -17,6 +17,8 @@ targets:
         com.apple.security.device.camera: true
     sources:
       - path: LuchadorCam
+      - path: assets/plain-mask.usdz
+        buildPhase: resources
       - path: assets/mask.png
         buildPhase: resources
     settings:

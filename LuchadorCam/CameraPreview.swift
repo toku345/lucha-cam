@@ -1,18 +1,19 @@
 import AppKit
 import AVFoundation
+import RealityKit
 import SwiftUI
 
 struct CameraPreview: NSViewRepresentable {
     let controller: CameraController
     let detection: FaceDetection?
-    let showsHeadPose: Bool
+    let mask: Entity?
 
     func makeNSView(context: Context) -> CameraPreviewView {
         CameraPreviewView(controller: controller)
     }
 
     func updateNSView(_ nsView: CameraPreviewView, context: Context) {
-        nsView.updateDetection(detection, showsHeadPose: showsHeadPose)
+        nsView.updateDetection(detection, mask: mask)
     }
 
     static func dismantleNSView(_ nsView: CameraPreviewView, coordinator: ()) {
@@ -36,7 +37,12 @@ final class CameraPreviewView: NSView {
     private var detection: FaceDetection?
     private var loggedPreview = false
     private var headPoseView: HeadPoseOverlayView?
-    private var showsHeadPose = false
+    private let markers = MarkerView()
+    private let contourLayer = CAShapeLayer()
+    private let fitPoints = CAShapeLayer()
+    private var debugLayers: [CAShapeLayer] {
+        [faceLayer, contourLayer, fitPoints, leftEyeLayer, rightEyeLayer]
+    }
 
     init(controller: CameraController) {
         self.controller = controller
@@ -60,8 +66,15 @@ final class CameraPreviewView: NSView {
         faceLayer.lineWidth = 2
         leftEyeLayer.fillColor = NSColor.systemCyan.cgColor
         rightEyeLayer.fillColor = NSColor.systemOrange.cgColor
-        for debugLayer in [faceLayer, leftEyeLayer, rightEyeLayer] {
-            previewLayer.addSublayer(debugLayer)
+        contourLayer.strokeColor = NSColor.systemYellow.cgColor
+        contourLayer.fillColor = nil
+        contourLayer.lineWidth = 2
+        fitPoints.fillColor = NSColor.systemYellow.cgColor
+        fitPoints.strokeColor = NSColor.black.cgColor
+        markers.wantsLayer = true
+        addSubview(markers)
+        for debugLayer in debugLayers {
+            markers.layer?.addSublayer(debugLayer)
         }
     }
 
@@ -74,19 +87,24 @@ final class CameraPreviewView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         previewLayer.frame = bounds
+        markers.frame = bounds
         headPoseView?.frame = bounds
         drawDetection()
         CATransaction.commit()
     }
 
-    func updateDetection(_ detection: FaceDetection?, showsHeadPose: Bool) {
+    func updateDetection(_ detection: FaceDetection?, mask: Entity?) {
         self.detection = detection
-        self.showsHeadPose = showsHeadPose
-        if showsHeadPose, headPoseView == nil {
-            let overlay = HeadPoseOverlayView(frame: bounds)
-            addSubview(overlay)
-            headPoseView = overlay
-        } else if !showsHeadPose {
+        if let mask {
+            if headPoseView?.mask !== mask {
+                let overlay = headPoseView ?? HeadPoseOverlayView(frame: bounds)
+                overlay.install(mask)
+                if headPoseView == nil {
+                    addSubview(overlay, positioned: .below, relativeTo: markers)
+                    headPoseView = overlay
+                }
+            }
+        } else {
             headPoseView?.removeFromSuperview()
             headPoseView = nil
         }
@@ -97,17 +115,19 @@ final class CameraPreviewView: NSView {
     }
 
     private func drawDetection() {
-        for debugLayer in [faceLayer, leftEyeLayer, rightEyeLayer] {
+        for debugLayer in debugLayers {
             debugLayer.frame = previewLayer.bounds
         }
         maskLayer.isHidden = true
-        headPoseView?.updateTransform(nil)
         guard let detection, let connection = previewLayer.connection else {
+            headPoseView?.updateTransform(nil)
+            drawFitMarkers(nil)
             faceLayer.path = nil
             leftEyeLayer.path = nil
             rightEyeLayer.path = nil
             return
         }
+        drawFitMarkers(headPoseView == nil ? nil : detection.fit)
         if !loggedPreview {
             NSLog(
                 "Preview mapping: rotation=%.0f, mirrored=%@, gravity=%@",
@@ -131,7 +151,7 @@ final class CameraPreviewView: NSView {
         let rightEye = previewPoint(detection.rightEye)
         leftEyeLayer.path = eyePath(leftEye)
         rightEyeLayer.path = eyePath(rightEye)
-        if showsHeadPose {
+        if headPoseView != nil {
             drawHeadPose(detection)
         } else if let maskImage, let leftEye, let rightEye,
             let transform = MaskGeometry.transform(
@@ -144,6 +164,23 @@ final class CameraPreviewView: NSView {
         }
     }
 
+    private func drawFitMarkers(_ fit: FitMeasurements?) {
+        guard let fit else {
+            contourLayer.path = nil
+            fitPoints.path = nil
+            return
+        }
+        let outline = CGMutablePath()
+        let points = fit.contour.compactMap { previewPoint($0) }
+        if !points.isEmpty { outline.addLines(between: points) }
+        contourLayer.path = outline
+        let dots = CGMutablePath()
+        for center in [fit.nose, fit.mouth, fit.chin].compactMap({ previewPoint($0) }) {
+            dots.addEllipse(in: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
+        }
+        fitPoints.path = dots
+    }
+
     private func drawHeadPose(_ detection: FaceDetection) {
         guard let angles = detection.angles, let firstEye = detection.leftEye, let secondEye = detection.rightEye,
             let imageTransform = HeadPoseGeometry.imageTransform(
@@ -154,7 +191,10 @@ final class CameraPreviewView: NSView {
             let viewport = HeadPoseGeometry.viewportTransform(
                 imageSize: detection.imageSize, viewSize: bounds.size,
                 origin: origin, unitX: unitX, unitY: unitY
-            ) else { return }
+            ) else {
+            headPoseView?.updateTransform(nil)
+            return
+        }
         headPoseView?.updateTransform(viewport * imageTransform)
     }
 
@@ -187,4 +227,9 @@ final class CameraPreviewView: NSView {
     @objc private func windowWillClose() {
         controller.stop()
     }
+}
+
+private final class MarkerView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

@@ -7,6 +7,7 @@ struct FaceDetection: Sendable {
     let boundingBox: CGRect
     let leftEye: CGPoint?
     let rightEye: CGPoint?
+    let fit: FitMeasurements?
     let pose: HeadPoseAssessment
     var angles: HeadPoseAngles? { pose.angles }
     let imageSize: CGSize
@@ -71,16 +72,23 @@ final class FaceDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                     return
                 }
                 let face = observation.face
+                let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+                let landmarks = face.landmarks
+                let left = FaceGeometry.eyeCenter(landmarks?.leftEye?.normalizedPoints ?? [], in: face.boundingBox)
+                let right = FaceGeometry.eyeCenter(landmarks?.rightEye?.normalizedPoints ?? [], in: face.boundingBox)
+                let fit = HeadPoseGeometry.isFitting ? FitMeasurements(
+                    firstEye: left, secondEye: right, face: face.boundingBox, imageSize: size,
+                    nosePoints: landmarks?.nose?.normalizedPoints ?? [],
+                    lips: landmarks?.outerLips?.normalizedPoints ?? [],
+                    jaw: landmarks?.faceContour?.normalizedPoints ?? []
+                ) : nil
                 let result = FaceDetection(
                     boundingBox: face.boundingBox,
-                    leftEye: FaceGeometry.eyeCenter(
-                        face.landmarks?.leftEye?.normalizedPoints ?? [], in: face.boundingBox
-                    ),
-                    rightEye: FaceGeometry.eyeCenter(
-                        face.landmarks?.rightEye?.normalizedPoints ?? [], in: face.boundingBox
-                    ),
+                    leftEye: left,
+                    rightEye: right,
+                    fit: fit,
                     pose: observation.pose,
-                    imageSize: CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)),
+                    imageSize: size,
                     processingMilliseconds: (ProcessInfo.processInfo.systemUptime - now) * 1000,
                     intervalMilliseconds: interval
                 )
