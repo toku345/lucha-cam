@@ -1,0 +1,13 @@
+{
+  "width": 1.12,
+  "depth": 1.05,
+  "height": 1.0,
+  "crown": 1.055,
+  "eye_spacing_mm": 64,
+  "eye_z_mm": 32,
+  "eye_radius_mm": [22.5, 12.3],
+  "eye_tilt": 0.255,
+  "mouth_z_mm": -46,
+  "mouth_radius_mm": [32, 16],
+  "neck_radius_mm": [54, 62]
+}
