@@ -2,7 +2,7 @@
 
 ## プロジェクト構成
 
-`LuchadorCam/` は SwiftUI アプリ本体です。カメラ制御は `CameraController.swift`、Vision の顔検出は `FaceDetector.swift`、座標変換は `FaceGeometry.swift` と `MaskGeometry.swift` に分かれています。`Tests/` には座標・変換処理の XCTest、`assets/` にはバンドルする透過 PNG を置きます。ビルド設定の正本は `project.yml` です。生成される `LuchadorCam.xcodeproj` と `.build/` は編集・コミットしないでください。
+`LuchadorCam/` は SwiftUI アプリ本体です。カメラ制御は `CameraController.swift`、Vision の顔検出は `FaceDetector.swift`、座標変換は `FaceGeometry.swift` と `MaskGeometry.swift` に分かれています。`Tests/` には座標・変換処理の XCTest、`assets/` にはバンドルする透過 PNG と無地の 3D マスク（USDZ）を置きます。ビルド設定の正本は `project.yml` です。生成される `LuchadorCam.xcodeproj` と `.build/` は編集・コミットしないでください。
 
 ## ビルド・テスト・開発コマンド
 
