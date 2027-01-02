@@ -121,6 +121,34 @@ final class HeadPoseGeometryTests: XCTestCase {
         ))
     }
 
+    func testVirtualAnchorsAndObliqueDownScale() throws {
+        let spacing = HeadPoseGeometry.maskEyeSpacingMeters
+        XCTAssertEqual(0.032 / spacing, 0.5, accuracy: 0.00001)
+        for yaw in [-40.0, 0, 40] {
+            let angle = yaw * .pi / 180
+            let pose = try XCTUnwrap(HeadPoseAngles(roll: 0, yaw: angle, pitch: 20 * .pi / 180))
+            let offset = 50 * cos(angle) / imageSize.width
+            let matrix = try XCTUnwrap(HeadPoseGeometry.imageTransform(
+                angles: pose, firstEye: CGPoint(x: 0.5 - offset, y: 0.5),
+                secondEye: CGPoint(x: 0.5 + offset, y: 0.5), imageSize: imageSize
+            ))
+            XCTAssertEqual(simd_length(matrix.columns.0), 100, accuracy: 0.001)
+            XCTAssertEqual(HeadPoseGeometry.isReflected(matrix), false)
+            var reflected = matrix
+            reflected.columns.0 *= -1
+            XCTAssertEqual(HeadPoseGeometry.isReflected(reflected), true)
+        }
+    }
+
+    func testInvalidOrientationAndRecovery() {
+        var matrix = matrix_identity_float4x4
+        matrix.columns.0 = .zero
+        XCTAssertNil(HeadPoseGeometry.isReflected(matrix))
+        matrix.columns.0.x = .nan
+        XCTAssertNil(HeadPoseGeometry.isReflected(matrix))
+        XCTAssertEqual(HeadPoseGeometry.isReflected(matrix_identity_float4x4), false)
+    }
+
     private func assertPoint(
         _ point: SIMD4<Float>, x expectedX: Float, y expectedY: Float,
         file: StaticString = #filePath, line: UInt = #line

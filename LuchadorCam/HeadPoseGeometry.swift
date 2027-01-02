@@ -26,7 +26,21 @@ struct HeadPoseAngles: Sendable {
 }
 
 enum HeadPoseGeometry {
-    // Fixed proxy proportions in units of the frontal eye separation, not meters.
+    // Temporary fitting mode. Disable before evaluating the opaque model.
+    #if DEBUG
+    static let isFitting = ProcessInfo.processInfo.environment["LUCHA_FIT"] == "1"
+    #else
+    static let isFitting = false
+    #endif
+    static let maskEyeSpacingMeters: Float = 0.064
+
+    static func isReflected(_ matrix: simd_float4x4) -> Bool? {
+        let determinant = simd_determinant(matrix)
+        guard determinant.isFinite, determinant != 0 else { return nil }
+        return determinant < 0
+    }
+
+    // Virtual eye anchors, independent of the dimensions of the cutouts.
     static let imageLeftEye = SIMD3<Float>(-0.5, 0, 0)
     static let imageRightEye = SIMD3<Float>(0.5, 0, 0)
     static let nose = SIMD3<Float>(0, -0.45, 0.35)
