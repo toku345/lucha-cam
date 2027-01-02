@@ -17,7 +17,7 @@ Blender 5.3.1 を使用。ZIPをダウンロードしてからルートで次を
 
 ```sh
 blender -b --factory-startup --disable-autoexec --offline-mode --python-exit-code 1 \
-  -P scripts/generate-mask.py -- "$HOME/Downloads/human-base-meshes-bundle-v1.4.1.zip"
+  -P scripts/generate-mask.py -- "$HOME/Downloads/human-base-meshes-bundle-v1.4.1.zip" &&
 ./scripts/build-device.sh
 ```
 
